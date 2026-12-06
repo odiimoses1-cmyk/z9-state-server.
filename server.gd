@@ -1,36 +1,45 @@
+
 extends SceneTree
 
 var peer: WebSocketMultiplayerPeer
 
+
 func _initialize() -> void:
-    var port_text := OS.get_environment("PORT")
-    var port := 10000
-    if port_text.is_valid_int():
-        port = int(port_text)
+	var port_text := OS.get_environment("PORT")
+	var port := 10000
 
-    peer = WebSocketMultiplayerPeer.new()
-    var result := peer.create_server(port, "0.0.0.0")
+	if port_text.is_valid_int():
+		port = int(port_text)
 
-    if result != OK:
-        push_error("Could not start WebSocket multiplayer server. Error: %s" % result)
-        quit(1)
-        return
+	peer = WebSocketMultiplayerPeer.new()
 
-    multiplayer.multiplayer_peer = peer
-    multiplayer.peer_connected.connect(_on_peer_connected)
-    multiplayer.peer_disconnected.connect(_on_peer_disconnected)
+	var result := peer.create_server(port, "0.0.0.0")
 
-    print("Z9 STATE RP WebSocket server listening on port ", port)
-    print("Waiting for Godot WebSocket multiplayer clients...")
+	if result != OK:
+		push_error("Could not start WebSocket server. Error: %s" % result)
+		quit(1)
+		return
+
+	var multiplayer_api: MultiplayerAPI = root.multiplayer
+
+	multiplayer_api.multiplayer_peer = peer
+	multiplayer_api.peer_connected.connect(_on_peer_connected)
+	multiplayer_api.peer_disconnected.connect(_on_peer_disconnected)
+
+	print("================================")
+	print("Z9 STATE RP SERVER READY")
+	print("WebSocket port: ", port)
+	print("Waiting for players...")
+	print("================================")
 
 
 func _process(_delta: float) -> bool:
-    return false
+	return false
 
 
 func _on_peer_connected(id: int) -> void:
-    print("Player connected: ", id)
+	print("Player connected: ", id)
 
 
 func _on_peer_disconnected(id: int) -> void:
-    print("Player disconnected: ", id)
+	print("Player disconnected: ", id)
