@@ -1,20 +1,22 @@
-Z9 STATE RP MULTIPLAYER FILES
+Z9 STATE RP - Render HTTP + WebSocket replacement
 
-Included:
-- player.gd: complete player controller with remote-player support
-- server.gd: Render WebSocket server and RPC handlers
-- server.tscn: server startup scene
-- Dockerfile: starts Godot using server.tscn
-- project.godot: server project settings
+FILES FOR THE EXISTING RENDER GITHUB REPOSITORY:
+- Dockerfile (replace the old one)
+- server.js
+- package.json
+
+Keep the existing Render service as a Docker Web Service. Replace the old Dockerfile and server files with these three files at the repository root. Remove the old Godot server files (server.gd and server.tscn) from the repository so the old server is not launched.
+Do not change the Render start command or manually set PORT. The Dockerfile starts the Node.js HTTP/WebSocket server, and Render supplies PORT automatically.
+
+The server answers HTTP on 0.0.0.0:$PORT and accepts WebSocket upgrades at /ws.
+Health check URL: https://z9-state-server.onrender.com/health
+Godot WebSocket URL: wss://z9-state-server.onrender.com/ws
+
+GODOT:
+- Replace the contents of your existing Autoload script MultiplayerManager.gd with MultiplayerManager.gd in this ZIP.
+- Keep the Autoload name exactly MultiplayerManager.
+- The player.gd previously supplied calls MultiplayerManager.register_local_player(self) and MultiplayerManager.send_player_state(...); these are supported.
+- This is an initial position/animation relay test, not a complete production anti-cheat or persistent account system.
 
 IMPORTANT:
-1. Back up your current player.gd before replacing it.
-2. Replace the player.gd attached to your existing player scene with this player.gd.
-3. In your GitHub server repository, upload/replace server.gd and Dockerfile.
-4. Add server.tscn and project.godot to the repository root.
-5. Do NOT replace your Godot project's MultiplayerManager.gd with server.gd.
-   MultiplayerManager.gd remains the Autoload script in the Android game.
-6. Ensure the Autoload node is named exactly MultiplayerManager.
-
-This is an initial synchronization implementation. Test with two clients and check
-Godot and Render logs. It has not been runtime-tested in your project.
+Do not upload Dockerfile, project.godot, server.tscn, or the old Godot headless server for this Node.js version.
