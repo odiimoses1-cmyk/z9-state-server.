@@ -1,0 +1,10 @@
+; Z9 STATE RP temporary WebSocket multiplayer server
+config_version=5
+
+[application]
+config/name="Z9 STATE RP Server"
+run/main_scene=""
+
+[rendering]
+renderer/rendering_method="gl_compatibility"
+renderer/rendering_method.mobile="gl_compatibility"
