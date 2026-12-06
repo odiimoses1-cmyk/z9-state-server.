@@ -1,8 +1,6 @@
 
 extends SceneTree
 
-extends SceneTree
-
 var peer: WebSocketMultiplayerPeer
 var multiplayer_api: SceneMultiplayer
 
@@ -31,11 +29,9 @@ func _initialize() -> void:
 	multiplayer_api.peer_connected.connect(_on_peer_connected)
 	multiplayer_api.peer_disconnected.connect(_on_peer_disconnected)
 
-	print("================================")
 	print("Z9 STATE RP SERVER READY")
 	print("WebSocket port: ", port)
 	print("Waiting for players...")
-	print("================================")
 
 
 func _process(_delta: float) -> bool:
