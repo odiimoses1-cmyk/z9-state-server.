@@ -15,4 +15,4 @@ RUN wget -q "https://github.com/godotengine/godot/releases/download/${GODOT_VERS
 WORKDIR /app
 COPY . /app
 
-CMD ["godot", "--headless", "--path", "/app", "--script", "server.gd"]
+CMD ["godot", "--headless", "--path", "/app", "res://server.tscn"]
