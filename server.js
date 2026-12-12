@@ -2,28 +2,63 @@
 const http = require("http");
 const WebSocket = require("ws");
 
-const PORT = process.env.PORT || 10000;
+const PORT = Number(process.env.PORT) || 10000;
+const HOST = "0.0.0.0";
+
+const players = new Map();
+let nextPlayerId = 1;
+
+const wss = new WebSocket.Server({
+    noServer: true,
+    perMessageDeflate: false
+});
 
 const server = http.createServer((req, res) => {
-    if (req.url === "/" || req.url === "/health") {
-        res.writeHead(200, { "Content-Type": "application/json" });
-        res.end(JSON.stringify({
+    let pathname = "/";
+
+    try {
+        pathname = new URL(
+            req.url || "/",
+            `http://${req.headers.host || "localhost"}`
+        ).pathname;
+    } catch (error) {
+        console.log("[HTTP] Invalid request URL");
+    }
+
+    console.log(`[HTTP] ${req.method} ${pathname}`);
+
+    if (
+        (req.method === "GET" || req.method === "HEAD") &&
+        (pathname === "/" || pathname === "/health")
+    ) {
+        const body = JSON.stringify({
             status: "online",
             name: "Z9 STATE RP",
             websocket: "/ws",
             players: players.size
-        }));
+        });
+
+        res.writeHead(200, {
+            "Content-Type": "application/json",
+            "Cache-Control": "no-store"
+        });
+
+        if (req.method === "HEAD") {
+            res.end();
+        } else {
+            res.end(body);
+        }
+
+        console.log("[HTTP] Health response sent");
         return;
     }
 
-    res.writeHead(404);
+    res.writeHead(404, {
+        "Content-Type": "text/plain"
+    });
+
     res.end("Not found");
 });
-
-const wss = new WebSocket.Server({ noServer: true });
-
-const players = new Map();
-let nextPlayerId = 1;
 
 function send(ws, data) {
     if (ws.readyState === WebSocket.OPEN) {
@@ -35,15 +70,34 @@ function broadcast(data, except = null) {
     const message = JSON.stringify(data);
 
     for (const client of wss.clients) {
-        if (client !== except && client.readyState === WebSocket.OPEN) {
+        if (
+            client !== except &&
+            client.readyState === WebSocket.OPEN
+        ) {
             client.send(message);
         }
     }
 }
 
 server.on("upgrade", (request, socket, head) => {
-    if (request.url !== "/ws") {
-        socket.destroy();
+    let pathname = "";
+
+    try {
+        pathname = new URL(
+            request.url || "/",
+            `http://${request.headers.host || "localhost"}`
+        ).pathname;
+    } catch (error) {
+        console.log("[WS] Invalid upgrade URL");
+    }
+
+    console.log("[WS] Upgrade request:", pathname);
+
+    if (pathname !== "/ws") {
+        socket.end(
+            "HTTP/1.1 404 Not Found\r\n" +
+            "Connection: close\r\n\r\n"
+        );
         return;
     }
 
@@ -53,7 +107,7 @@ server.on("upgrade", (request, socket, head) => {
 });
 
 wss.on("connection", (ws) => {
-    console.log("WebSocket connected");
+    console.log("[WS] CONNECTION ESTABLISHED");
 
     ws.registered = false;
     ws.playerId = null;
@@ -64,19 +118,20 @@ wss.on("connection", (ws) => {
         try {
             data = JSON.parse(raw.toString());
         } catch (error) {
-            console.log("Invalid JSON:", raw.toString());
+            console.log("[WS] Invalid JSON");
+
             send(ws, {
                 type: "error",
                 message: "Invalid JSON"
             });
+
             return;
         }
 
-        console.log("Received:", JSON.stringify(data));
+        console.log("[WS] Received:", JSON.stringify(data));
 
         const type = String(data.type || "").toLowerCase();
 
-        // PLAYER REGISTRATION
         if (
             type === "join" ||
             type === "register" ||
@@ -94,8 +149,8 @@ wss.on("connection", (ws) => {
             const id = String(nextPlayerId++);
 
             const player = {
-                id: id,
-                name: name,
+                id,
+                name,
                 x: 0,
                 y: 0,
                 z: 0,
@@ -104,41 +159,34 @@ wss.on("connection", (ws) => {
             };
 
             players.set(id, player);
-
             ws.registered = true;
             ws.playerId = id;
 
             send(ws, {
                 type: "welcome",
-                id: id,
+                id,
                 players: Array.from(players.values())
             });
 
             broadcast({
                 type: "player_joined",
-                player: player
+                player
             }, ws);
 
-            console.log("Player registered:", name, "ID:", id);
+            console.log("[WS] Player registered:", name, id);
             return;
         }
 
-        // REQUIRE REGISTRATION BEFORE GAME DATA
         if (!ws.registered) {
-            console.log("Message before registration:", type);
-
             send(ws, {
                 type: "error",
                 message: "Please register first"
             });
-
             return;
         }
 
-        // PLAYER MOVEMENT
         if (type === "state") {
             const player = players.get(ws.playerId);
-
             if (!player) return;
 
             player.x = Number(data.x) || 0;
@@ -160,13 +208,8 @@ wss.on("connection", (ws) => {
             return;
         }
 
-        // PING
         if (type === "ping") {
-            send(ws, {
-                type: "pong"
-            });
-
-            return;
+            send(ws, { type: "pong" });
         }
     });
 
@@ -178,29 +221,39 @@ wss.on("connection", (ws) => {
             players.delete(id);
 
             console.log(
-                "Player disconnected:",
+                "[WS] Player disconnected:",
                 player ? player.name : id
             );
 
             broadcast({
                 type: "player_left",
-                id: id
+                id
             });
         } else {
-            console.log("Unregistered connection closed");
+            console.log("[WS] Unregistered connection closed");
         }
     });
 
     ws.on("error", (error) => {
-        console.log("WebSocket error:", error.message);
+        console.log("[WS] Error:", error.message);
     });
 });
 
-server.listen(PORT, "0.0.0.0", () => {
-    console.log(
-        "Z9 STATE RP HTTP/WebSocket server listening on 0.0.0.0:" + PORT
-    );
-
-    console.log("Health check: /health | WebSocket: /ws");
+server.on("error", (error) => {
+    console.log("[HTTP SERVER ERROR]", error.message);
 });
 
+server.on("clientError", (error, socket) => {
+    console.log("[HTTP CLIENT ERROR]", error.message);
+    socket.destroy();
+});
+
+server.listen(PORT, HOST, () => {
+    console.log("================================");
+    console.log("Z9 STATE RP SERVER STARTED");
+    console.log("Host:", HOST);
+    console.log("Port:", PORT);
+    console.log("Health: /health");
+    console.log("WebSocket: /ws");
+    console.log("================================");
+});
