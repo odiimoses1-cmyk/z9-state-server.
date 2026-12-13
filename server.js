@@ -7,12 +7,9 @@ const HOST = "0.0.0.0";
 
 const players = new Map();
 let nextPlayerId = 1;
+let shuttingDown = false;
 
-const wss = new WebSocket.Server({
-    noServer: true,
-    perMessageDeflate: false
-});
-
+// HTTP SERVER
 const server = http.createServer((req, res) => {
     let pathname = "/";
 
@@ -43,13 +40,7 @@ const server = http.createServer((req, res) => {
             "Cache-Control": "no-store"
         });
 
-        if (req.method === "HEAD") {
-            res.end();
-        } else {
-            res.end(body);
-        }
-
-        console.log("[HTTP] Health response sent");
+        res.end(req.method === "HEAD" ? undefined : body);
         return;
     }
 
@@ -58,6 +49,19 @@ const server = http.createServer((req, res) => {
     });
 
     res.end("Not found");
+});
+
+// WEBSOCKET SERVER
+// Attached directly to the HTTP server using Render's documented setup.
+const wss = new WebSocket.Server({
+    server: server,
+    path: "/ws",
+    perMessageDeflate: false
+});
+
+// Log incoming upgrade attempts.
+server.on("upgrade", (request) => {
+    console.log("[WS] Upgrade request:", request.url);
 });
 
 function send(ws, data) {
@@ -79,35 +83,15 @@ function broadcast(data, except = null) {
     }
 }
 
-server.on("upgrade", (request, socket, head) => {
-    let pathname = "";
+function safeNumber(value, fallback = 0) {
+    const number = Number(value);
+    return Number.isFinite(number) ? number : fallback;
+}
 
-    try {
-        pathname = new URL(
-            request.url || "/",
-            `http://${request.headers.host || "localhost"}`
-        ).pathname;
-    } catch (error) {
-        console.log("[WS] Invalid upgrade URL");
-    }
-
-    console.log("[WS] Upgrade request:", pathname);
-
-    if (pathname !== "/ws") {
-        socket.end(
-            "HTTP/1.1 404 Not Found\r\n" +
-            "Connection: close\r\n\r\n"
-        );
-        return;
-    }
-
-    wss.handleUpgrade(request, socket, head, (ws) => {
-        wss.emit("connection", ws, request);
-    });
-});
-
-wss.on("connection", (ws) => {
+// NEW WEBSOCKET CONNECTION
+wss.on("connection", (ws, request) => {
     console.log("[WS] CONNECTION ESTABLISHED");
+    console.log("[WS] Client address:", request.socket.remoteAddress);
 
     ws.registered = false;
     ws.playerId = null;
@@ -128,29 +112,40 @@ wss.on("connection", (ws) => {
             return;
         }
 
+        if (!data || typeof data !== "object" || Array.isArray(data)) {
+            send(ws, {
+                type: "error",
+                message: "Invalid message format"
+            });
+            return;
+        }
+
         console.log("[WS] Received:", JSON.stringify(data));
 
         const type = String(data.type || "").toLowerCase();
 
+        // PLAYER REGISTRATION
         if (
             type === "join" ||
             type === "register" ||
             type === "hello"
         ) {
-            if (ws.registered) return;
+            if (ws.registered) {
+                return;
+            }
 
             const name = String(
                 data.name ||
                 data.player_name ||
                 data.character_name ||
                 "Player"
-            ).trim().slice(0, 24);
+            ).trim().slice(0, 24) || "Player";
 
             const id = String(nextPlayerId++);
 
             const player = {
-                id,
-                name,
+                id: id,
+                name: name,
                 x: 0,
                 y: 0,
                 z: 0,
@@ -159,24 +154,27 @@ wss.on("connection", (ws) => {
             };
 
             players.set(id, player);
+
             ws.registered = true;
             ws.playerId = id;
 
             send(ws, {
                 type: "welcome",
-                id,
+                id: id,
                 players: Array.from(players.values())
             });
 
+            // Include player fields at the top level.
             broadcast({
                 type: "player_joined",
-                player
+                ...player
             }, ws);
 
             console.log("[WS] Player registered:", name, id);
             return;
         }
 
+        // REQUIRE REGISTRATION BEFORE OTHER PLAYER MESSAGES
         if (!ws.registered) {
             send(ws, {
                 type: "error",
@@ -185,15 +183,21 @@ wss.on("connection", (ws) => {
             return;
         }
 
+        // PLAYER POSITION AND ANIMATION
         if (type === "state") {
             const player = players.get(ws.playerId);
-            if (!player) return;
 
-            player.x = Number(data.x) || 0;
-            player.y = Number(data.y) || 0;
-            player.z = Number(data.z) || 0;
-            player.rotation_y = Number(data.rotation_y) || 0;
-            player.animation = String(data.animation || "IDLE");
+            if (!player) {
+                return;
+            }
+
+            player.x = safeNumber(data.x);
+            player.y = safeNumber(data.y);
+            player.z = safeNumber(data.z);
+            player.rotation_y = safeNumber(data.rotation_y);
+            player.animation = String(
+                data.animation || "IDLE"
+            ).slice(0, 32);
 
             broadcast({
                 type: "state",
@@ -208,12 +212,18 @@ wss.on("connection", (ws) => {
             return;
         }
 
+        // APPLICATION-LEVEL PING
         if (type === "ping") {
-            send(ws, { type: "pong" });
+            send(ws, {
+                type: "pong"
+            });
+            return;
         }
+
+        console.log("[WS] Unknown message type:", type);
     });
 
-    ws.on("close", () => {
+    ws.on("close", (code, reason) => {
         if (ws.registered && ws.playerId) {
             const id = ws.playerId;
             const player = players.get(id);
@@ -222,32 +232,46 @@ wss.on("connection", (ws) => {
 
             console.log(
                 "[WS] Player disconnected:",
-                player ? player.name : id
+                player ? player.name : id,
+                "Code:",
+                code
             );
 
             broadcast({
                 type: "player_left",
-                id
+                id: id
             });
         } else {
-            console.log("[WS] Unregistered connection closed");
+            console.log(
+                "[WS] Unregistered connection closed:",
+                code,
+                reason.toString()
+            );
         }
     });
 
     ws.on("error", (error) => {
-        console.log("[WS] Error:", error.message);
+        console.log("[WS] Client error:", error.message);
     });
 });
 
+// LOG HTTP SERVER ERRORS
 server.on("error", (error) => {
     console.log("[HTTP SERVER ERROR]", error.message);
 });
 
 server.on("clientError", (error, socket) => {
     console.log("[HTTP CLIENT ERROR]", error.message);
-    socket.destroy();
+
+    if (socket.writable) {
+        socket.end(
+            "HTTP/1.1 400 Bad Request\r\n" +
+            "Connection: close\r\n\r\n"
+        );
+    }
 });
 
+// START SERVER
 server.listen(PORT, HOST, () => {
     console.log("================================");
     console.log("Z9 STATE RP SERVER STARTED");
@@ -258,10 +282,12 @@ server.listen(PORT, HOST, () => {
     console.log("================================");
 });
 
-let shuttingDown = false;
-
+// GRACEFUL SHUTDOWN
 function shutdown(signal) {
-    if (shuttingDown) return;
+    if (shuttingDown) {
+        return;
+    }
+
     shuttingDown = true;
 
     console.log(`[SERVER] ${signal} received. Shutting down...`);
@@ -270,11 +296,11 @@ function shutdown(signal) {
         client.close(1001, "Server shutting down");
     }
 
-    wss.close(() => {
-        server.close(() => {
-            console.log("[SERVER] Shutdown complete");
-            process.exit(0);
-        });
+    wss.close();
+
+    server.close(() => {
+        console.log("[SERVER] Shutdown complete");
+        process.exit(0);
     });
 
     setTimeout(() => {
