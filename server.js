@@ -257,3 +257,31 @@ server.listen(PORT, HOST, () => {
     console.log("WebSocket: /ws");
     console.log("================================");
 });
+
+let shuttingDown = false;
+
+function shutdown(signal) {
+    if (shuttingDown) return;
+    shuttingDown = true;
+
+    console.log(`[SERVER] ${signal} received. Shutting down...`);
+
+    for (const client of wss.clients) {
+        client.close(1001, "Server shutting down");
+    }
+
+    wss.close(() => {
+        server.close(() => {
+            console.log("[SERVER] Shutdown complete");
+            process.exit(0);
+        });
+    });
+
+    setTimeout(() => {
+        console.log("[SERVER] Shutdown timeout");
+        process.exit(0);
+    }, 10000).unref();
+}
+
+process.on("SIGTERM", () => shutdown("SIGTERM"));
+process.on("SIGINT", () => shutdown("SIGINT"));
